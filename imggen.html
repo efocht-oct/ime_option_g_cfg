@@ -91,15 +91,41 @@
                 </div>
                 <div>
                     <label for="lambda_val" class="block text-sm font-medium text-gray-700 mb-1">Lambda (λ)</label>
-                    <select id="lambda_val" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"></select>
+                    <select id="lambda_val" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500">
+                        <option value="4" selected>4</option>
+                    </select>
                 </div>
                 <div>
                     <label for="num_a_regs" class="block text-sm font-medium text-gray-700 mb-1">A VRs (vertical)</label>
-                    <input type="number" id="num_a_regs" value="2" min="1" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500">
+                    <select id="num_a_regs" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500">
+                        <!-- Options populated by JavaScript -->
+                    </select>
                 </div>
                 <div>
                     <label for="num_b_regs" class="block text-sm font-medium text-gray-700 mb-1">B VRs (horizontal)</label>
-                    <input type="number" id="num_b_regs" value="2" min="1" max="4" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500">
+                    <select id="num_b_regs" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500">
+                        <!-- Options populated by JavaScript -->
+                    </select>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+                <div>
+                    <label for="widening_val" class="block text-sm font-medium text-gray-700 mb-1">Widening (W)</label>
+                    <select id="widening_val" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500">
+                        <option value="1">1</option>
+                        <option value="2">2</option>
+                        <option value="4">4</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="lmul_val" class="block text-sm font-medium text-gray-700 mb-1">LMUL</label>
+                    <select id="lmul_val" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500">
+                        <option value="1" selected>1</option>
+                        <option value="2">2</option>
+                        <option value="4">4</option>
+                        <option value="8">8</option>
+                    </select>
                 </div>
             </div>
              <div id="info-output" class="mt-4"></div>
@@ -117,8 +143,10 @@
     <script>
         const l_select = document.getElementById('l_val');
         const lambda_select = document.getElementById('lambda_val');
-        const num_a_regs_input = document.getElementById('num_a_regs');
-        const num_b_regs_input = document.getElementById('num_b_regs');
+        const num_a_regs_select = document.getElementById('num_a_regs');
+        const num_b_regs_select = document.getElementById('num_b_regs');
+        const widening_select = document.getElementById('widening_val');
+        const lmul_select = document.getElementById('lmul_val');
         const outputDiv = document.getElementById('output');
         const infoDiv = document.getElementById('info-output');
         const codeOutput = document.getElementById('code-output');
@@ -146,17 +174,19 @@
             wrapper.style.transform = `scale(${scale})`;
         }
 
-        function generateCode(L, lambda, num_a_regs, num_b_regs) {
+        function generateCode(L, lambda, num_a_regs, num_b_regs, widening, lmul) {
             const mul = L / (lambda * lambda);
             let code = '';
 
             // A loads
             for (let i = 0; i < num_a_regs; i++) {
-                code += `v${27 - i} := A[${i}]\n`;
+                const a_reg = getAVrNumber(i, lmul, num_a_regs, num_b_regs, L, lambda);
+                code += `v${a_reg} := A[${i}]\n`;
             }
             // B loads
             for (let j = 0; j < num_b_regs; j++) {
-                code += `v${28 + j} := B[${j}]\n`;
+                const b_reg = getBVrNumber(j, lmul, num_a_regs, num_b_regs, L, lambda);
+                code += `v${b_reg} := B[${j}]\n`;
             }
             code += '\n';
 
@@ -165,35 +195,68 @@
                 for (let j = 0; j < num_b_regs; j++) {
                     const start_reg = (i * num_b_regs + j) * mul;
                     const end_reg = start_reg + mul - 1;
-                    const a_reg = 27 - i;
-                    const b_reg = 28 + j;
+                    const a_reg = getAVrNumber(i, lmul, num_a_regs, num_b_regs, L, lambda);
+                    const b_reg = getBVrNumber(j, lmul, num_a_regs, num_b_regs, L, lambda);
 
                     const instruction = (i === 0 && j === 0) ? 'vmmacc' : 'vmmacc'; // Or vmmac as per full spec
-                    code += `${instruction} v${start_reg}..v${end_reg}, v${a_reg}, v${b_reg}  # C[${i},${j}] := A[${i}] * B[${j}]\n`;
+                    code += `${instruction} v${start_reg}..v${end_reg}, v${a_reg}, v${b_reg}  # C[${i},${j}] := A[${i}] * B[${j}] (W=${widening}, LMUL=${lmul})\n`;
                 }
             }
             return code;
         }
 
         function generateDiagram() {
-            const L = parseInt(l_select.value);
-            const lambda = parseInt(lambda_select.value);
+            // Get values with robust safety checks
+            const L = parseInt(l_select?.value || '64');
+            const lambda = parseInt(lambda_select?.value || '4');
+            const widening = parseInt(widening_select?.value || '1');
+            const lmul = parseFloat(lmul_select?.value || '1');
 
-            // Validate and clamp input values
-            let num_a_regs = parseInt(num_a_regs_input.value);
-            if(isNaN(num_a_regs) || num_a_regs < 1) {
-                num_a_regs = 1;
-                num_a_regs_input.value = 1;
+            // Get values from select elements with safety checks
+            let num_a_regs = 1;
+            let num_b_regs = 1;
+
+            if (num_a_regs_select && num_a_regs_select.value) {
+                num_a_regs = parseInt(num_a_regs_select.value) || 1;
+            }
+            if (num_b_regs_select && num_b_regs_select.value) {
+                num_b_regs = parseInt(num_b_regs_select.value) || 1;
             }
 
-            let num_b_regs = parseInt(num_b_regs_input.value);
-            if(isNaN(num_b_regs) || num_b_regs < 1) {
-                num_b_regs = 1;
-                num_b_regs_input.value = 1;
+            console.log('generateDiagram values:', { L, lambda, widening, lmul, num_a_regs, num_b_regs });
+
+            // Ensure we have valid values
+            if (L <= 0 || lambda <= 0 || widening <= 0 || lmul <= 0 ||
+                num_a_regs <= 0 || num_b_regs <= 0) {
+                console.log('Invalid parameters detected, using defaults');
+                return;
             }
-            if(num_b_regs > 4) {
-                num_b_regs = 4;
-                num_b_regs_input.value = 4;
+
+            // Calculate VR usage for current values using new distribution logic
+            const tile_mul = L / (lambda * lambda);
+            const num_c_regs = num_a_regs * num_b_regs * tile_mul;
+            const lastCIndex = num_c_regs - 1;
+            const aStartIndex = getNextLMULBoundary(lastCIndex + 1, lmul);
+            const aEndIndex = aStartIndex + (num_a_regs * lmul) - 1;
+            const bStartIndex = getNextLMULBoundary(aEndIndex + 1, lmul);
+            const bEndIndex = bStartIndex + (num_b_regs * lmul) - 1;
+
+            // Check if we exceed 32 base VRs
+            const totalBaseVRs = Math.max(lastCIndex + 1, bEndIndex + 1);
+
+            // Show warning if combination exceeds strict 32 VR limit and reset invalid values
+            const maxAllowedVRs = 32;
+            if (totalBaseVRs > maxAllowedVRs) {
+                console.warn(`Warning: Current combination uses ${totalBaseVRs} VRs, which exceeds the ${maxAllowedVRs} VR limit. Resetting to valid values...`);
+
+                // Reset to valid values by triggering constraint updates
+                setTimeout(() => {
+                    updateVRConstraints();
+                    updateLmulOptions();
+                    updateLambdaOptions();
+                }, 100);
+
+                return; // Don't generate diagram with invalid configuration
             }
 
 
@@ -205,9 +268,12 @@
             }
 
             const m_tile = L / lambda;
-            const k_tile = lambda;
+            const k_tile = lambda * widening * lmul;
             const n_tile = L / lambda;
             const mul = L / (lambda * lambda);
+
+            // For C matrix, the width should remain lambda (not scaled by widening/lmul)
+            const c_width = lambda;
 
             // Compute Intensity Calculations
             const singleIntensity = (L / (2 * lambda)).toFixed(2);
@@ -220,19 +286,20 @@
                         <div>
                             <h4 class="font-bold text-gray-800">Per Tile Dimensions</h4>
                             <ul class="list-disc list-inside text-gray-700 mt-2">
-                                <li>A Tile (Red): <b>${m_tile}</b> x <b>${k_tile}</b></li>
-                                <li>B Tile (Blue): <b>${k_tile}</b> x <b>${n_tile}</b></li>
-                                <li>C Block (Green): <b>${m_tile}</b> x <b>${n_tile}</b></li>
+                                <li>A Tile (Red): <b>${m_tile}</b> x <b>${k_tile}</b> (widened by ${widening}x, LMUL by ${lmul}x)</li>
+                                <li>B Tile (Blue): <b>${k_tile}</b> x <b>${n_tile}</b> (widened by ${widening}x, LMUL by ${lmul}x)</li>
+                                <li>C Block (Green): <b>${m_tile}</b> x <b>${c_width}</b></li>
                                 <li>VRs per C Block: <b>${mul}</b></li>
                             </ul>
                         </div>
                         <div>
                             <h4 class="font-bold text-gray-800">Overall Matrix</h4>
                              <ul class="list-disc list-inside text-gray-700 mt-2">
-                                <li>Matrix A: <b>${m_tile * num_a_regs}</b> x <b>${k_tile}</b></li>
-                                <li>Matrix B: <b>${k_tile}</b> x <b>${n_tile * num_b_regs}</b></li>
-                                <li>Matrix C: <b>${m_tile * num_a_regs}</b> x <b>${n_tile * num_b_regs}</b></li>
-                            </ul>
+                                 <li>Matrix A: <b>${m_tile * num_a_regs}</b> x <b>${k_tile}</b> (K widened by ${widening}x, LMUL by ${lmul}x)</li>
+                                 <li>Matrix B: <b>${k_tile}</b> x <b>${n_tile * num_b_regs}</b> (K widened by ${widening}x, LMUL by ${lmul}x)</li>
+                                 <li>Matrix C: <b>${m_tile * num_a_regs}</b> x <b>${c_width * num_b_regs}</b></li>
+                                 <li>Widening: <b>${widening}</b>, LMUL: <b>${lmul}</b></li>
+                             </ul>
                         </div>
                         <div>
                             <h4 class="font-bold text-gray-800">Compute Intensity</h4>
@@ -244,7 +311,7 @@
                     </div>
                 </div>`;
 
-            codeOutput.textContent = generateCode(L, lambda, num_a_regs, num_b_regs);
+            codeOutput.textContent = generateCode(L, lambda, num_a_regs, num_b_regs, widening, lmul);
 
             outputDiv.innerHTML = `
                 <div id="diagram-wrapper">
@@ -264,9 +331,9 @@
                 </div>
             `;
 
-            generateTiledMatrixA(m_tile, k_tile, num_a_regs, document.getElementById('matrix-a-container'));
-            generateTiledMatrixB(k_tile, n_tile, num_b_regs, document.getElementById('matrix-b-container'));
-            generateTiledMatrixC(m_tile, n_tile, k_tile, num_a_regs, num_b_regs, mul, document.getElementById('matrix-c-container'));
+            generateTiledMatrixA(m_tile, k_tile, num_a_regs, document.getElementById('matrix-a-container'), lmul, num_a_regs, num_b_regs, L, lambda);
+            generateTiledMatrixB(k_tile, n_tile, num_b_regs, document.getElementById('matrix-b-container'), lmul, num_a_regs, num_b_regs, L, lambda);
+            generateTiledMatrixC(m_tile, n_tile, c_width, num_a_regs, num_b_regs, mul, document.getElementById('matrix-c-container'));
 
             setTimeout(scaleDiagram, 0);
         }
@@ -286,16 +353,46 @@
             return html;
         }
 
-        function generateTiledMatrixA(rows, cols, num_tiles, container) {
+        function getNextLMULBoundary(currentIndex, lmul) {
+            // Find the next valid starting index respecting LMUL boundaries
+            const remainder = currentIndex % lmul;
+            return currentIndex + (remainder === 0 ? 0 : lmul - remainder);
+        }
+
+        function getAVrNumber(index, lmul, num_a_regs, num_b_regs, L, lambda) {
+            // Calculate last C VR index
+            const tile_mul = L / (lambda * lambda);
+            const num_c_regs = num_a_regs * num_b_regs * tile_mul;
+            const lastCIndex = num_c_regs - 1;
+
+            // Start A VRs right after last C VR, respecting LMUL boundaries
+            const aStartIndex = getNextLMULBoundary(lastCIndex + 1, lmul);
+            return aStartIndex + (index * lmul);
+        }
+
+        function getBVrNumber(index, lmul, num_a_regs, num_b_regs, L, lambda) {
+            // Calculate A VRs end index
+            const tile_mul = L / (lambda * lambda);
+            const num_c_regs = num_a_regs * num_b_regs * tile_mul;
+            const lastCIndex = num_c_regs - 1;
+            const aStartIndex = getNextLMULBoundary(lastCIndex + 1, lmul);
+            const aEndIndex = aStartIndex + (num_a_regs * lmul) - 1;
+
+            // Start B VRs right after A VRs, respecting LMUL boundaries
+            const bStartIndex = getNextLMULBoundary(aEndIndex + 1, lmul);
+            return bStartIndex + (index * lmul);
+        }
+
+        function generateTiledMatrixA(rows, cols, num_tiles, container, lmul, num_a_regs, num_b_regs, L, lambda) {
             for (let i = 0; i < num_tiles; i++) {
-                const regNum = 27 - i;
+                const regNum = getAVrNumber(i, lmul, num_a_regs, num_b_regs, L, lambda);
                 container.innerHTML += createSingleMatrix(rows, cols, A_COLORS[i % A_COLORS.length], `v${regNum}`);
             }
         }
 
-        function generateTiledMatrixB(rows, cols, num_tiles, container) {
+        function generateTiledMatrixB(rows, cols, num_tiles, container, lmul, num_a_regs, num_b_regs, L, lambda) {
             for (let i = 0; i < num_tiles; i++) {
-                const regNum = 28 + i;
+                const regNum = getBVrNumber(i, lmul, num_a_regs, num_b_regs, L, lambda);
                 container.innerHTML += createSingleMatrix(rows, cols, B_COLORS[i % B_COLORS.length], `v${regNum}`);
             }
         }
@@ -358,68 +455,445 @@
             });
         }
 
-        function updateLambdaOptions() {
+        function populateAVROptions() {
+            // Safety check - ensure dropdown exists
+            if (!num_a_regs_select) {
+                console.log('A VRs dropdown not ready yet');
+                return;
+            }
+
+            const L = parseInt(l_select.value) || 64;
+            const lambda = parseInt(lambda_select.value) || 4;
+            const lmul = parseFloat(lmul_select.value) || 1;
+            const currentValue = num_a_regs_select.value; // Store current value
+
+            // Get B VRs value with fallback
+            const num_b_regs = parseInt(num_b_regs_select?.value) || 1;
+
+            // If lambda is not valid, don't populate A VR options
+            if (!lambda || lambda <= 0) {
+                console.log('Lambda not valid, skipping A VR population');
+                return;
+            }
+
+            // Use strict 32 VR limit to prevent illegal configurations
+            const maxTotalVRs = 32;
+            const possibleVRs = [1, 2, 3, 4];
+
+            // Clear existing options
+            num_a_regs_select.innerHTML = '';
+
+            console.log('Populating A VR options for L:', L, 'lambda:', lambda, 'lmul:', lmul, 'B VRs:', num_b_regs, 'maxTotalVRs:', maxTotalVRs);
+
+            let validValueFound = false;
+            let firstValidValue = null;
+
+            possibleVRs.forEach(a => {
+                const tile_mul = L / (lambda * lambda);
+                const num_c_regs = a * num_b_regs * tile_mul;
+
+                // Calculate VR distribution with new logic
+                const lastCIndex = num_c_regs - 1;
+                const aStartIndex = getNextLMULBoundary(lastCIndex + 1, lmul);
+                const aEndIndex = aStartIndex + (a * lmul) - 1;
+                const bStartIndex = getNextLMULBoundary(aEndIndex + 1, lmul);
+                const bEndIndex = bStartIndex + (num_b_regs * lmul) - 1;
+
+                // Check if we exceed flexible VR limit
+                const totalBaseVRs = Math.max(lastCIndex + 1, bEndIndex + 1);
+
+                console.log('A VR', a, ': num_c_regs:', num_c_regs, 'lastCIndex:', lastCIndex, 'bEndIndex:', bEndIndex, 'totalBaseVRs:', totalBaseVRs);
+
+                if (totalBaseVRs <= maxTotalVRs) {
+                    const option = document.createElement('option');
+                    option.value = a;
+                    option.textContent = a;
+                    num_a_regs_select.appendChild(option);
+
+                    console.log('Added A VR option:', a, 'total VRs:', totalBaseVRs);
+
+                    // Track the first valid value
+                    if (firstValidValue === null) {
+                        firstValidValue = a;
+                    }
+
+                    // Check if current value is still valid
+                    if (a == currentValue) {
+                        validValueFound = true;
+                    }
+                } else {
+                    console.log('Rejected A VR option:', a, 'total VRs:', totalBaseVRs, '> 32');
+                }
+            });
+
+            // Set to current value if valid, otherwise use first valid value
+            if (validValueFound) {
+                num_a_regs_select.value = currentValue;
+                console.log('Kept current A VR value:', currentValue);
+            } else if (firstValidValue !== null) {
+                num_a_regs_select.value = firstValidValue;
+                console.log('Set A VR to first valid value:', firstValidValue, '(was:', currentValue, ')');
+            } else {
+                console.log('ERROR: No valid A VR options found!');
+            }
+
+            console.log('A VR population complete. Valid options:', num_a_regs_select.options.length, 'selected:', num_a_regs_select.value);
+        }
+
+        function populateBVROptions() {
+            // Safety check - ensure dropdown exists
+            if (!num_b_regs_select) {
+                console.log('B VRs dropdown not ready yet');
+                return;
+            }
+
+            const L = parseInt(l_select.value) || 64;
+            const lambda = parseInt(lambda_select.value) || 4;
+            const lmul = parseFloat(lmul_select.value) || 1;
+            const currentValue = num_b_regs_select.value; // Store current value
+
+            // Get A VRs value with fallback
+            const num_a_regs = parseInt(num_a_regs_select?.value) || 1;
+
+            // If lambda is not valid, don't populate B VR options
+            if (!lambda || lambda <= 0) {
+                console.log('Lambda not valid, skipping B VR population');
+                return;
+            }
+
+            // Use strict 32 VR limit to prevent illegal configurations
+            const maxTotalVRs = 32;
+            const possibleVRs = [1, 2, 3, 4];
+
+            // Clear existing options
+            num_b_regs_select.innerHTML = '';
+
+            console.log('Populating B VR options for L:', L, 'lambda:', lambda, 'lmul:', lmul, 'A VRs:', num_a_regs, 'maxTotalVRs:', maxTotalVRs);
+
+            let validValueFound = false;
+            let firstValidValue = null;
+
+            possibleVRs.forEach(b => {
+                const tile_mul = L / (lambda * lambda);
+                const num_c_regs = num_a_regs * b * tile_mul;
+
+                // Calculate VR distribution with new logic
+                const lastCIndex = num_c_regs - 1;
+                const aStartIndex = getNextLMULBoundary(lastCIndex + 1, lmul);
+                const aEndIndex = aStartIndex + (num_a_regs * lmul) - 1;
+                const bStartIndex = getNextLMULBoundary(aEndIndex + 1, lmul);
+                const bEndIndex = bStartIndex + (b * lmul) - 1;
+
+                // Check if we exceed flexible VR limit
+                const totalBaseVRs = Math.max(lastCIndex + 1, bEndIndex + 1);
+
+                console.log('B VR', b, ': num_c_regs:', num_c_regs, 'lastCIndex:', lastCIndex, 'bEndIndex:', bEndIndex, 'totalBaseVRs:', totalBaseVRs);
+
+                if (totalBaseVRs <= maxTotalVRs) {
+                    const option = document.createElement('option');
+                    option.value = b;
+                    option.textContent = b;
+                    num_b_regs_select.appendChild(option);
+
+                    console.log('Added B VR option:', b, 'total VRs:', totalBaseVRs);
+
+                    // Track the first valid value
+                    if (firstValidValue === null) {
+                        firstValidValue = b;
+                    }
+
+                    // Check if current value is still valid
+                    if (b == currentValue) {
+                        validValueFound = true;
+                    }
+                } else {
+                    console.log('Rejected B VR option:', b, 'total VRs:', totalBaseVRs, '> 32');
+                }
+            });
+
+            // Set to current value if valid, otherwise use first valid value
+            if (validValueFound) {
+                num_b_regs_select.value = currentValue;
+            } else if (firstValidValue !== null) {
+                num_b_regs_select.value = firstValidValue;
+            }
+
+            console.log('B VR population complete. Valid options:', num_b_regs_select.options.length, 'selected:', num_b_regs_select.value);
+        }
+
+        function updateVRConstraints() {
+            // Simply repopulate the dropdown options
+            populateAVROptions();
+            populateBVROptions();
+        }
+
+        function updateLmulOptions() {
             const L = parseInt(l_select.value);
-            const num_a_regs = parseInt(num_a_regs_input.value);
-            const num_b_regs = parseInt(num_b_regs_input.value);
+            const lambda = parseInt(lambda_select.value);
+            const num_a_regs = parseInt(num_a_regs_select.value);
+            const num_b_regs = parseInt(num_b_regs_select.value);
+            const widening = parseInt(widening_select.value);
+
+            const currentLmul = lmul_select.value;
+            lmul_select.innerHTML = '';
+
+            let newSelectionMade = false;
+            const possibleLmuls = [1, 2, 4, 8];
+
+            possibleLmuls.forEach(val => {
+                const mul = L / (lambda * lambda);
+                const num_c_regs = num_a_regs * num_b_regs * mul;
+                // Use the correct formula: (num_a_regs*lmul) + (num_b_regs*lmul) + num_c_regs
+                const total_vrs = (num_a_regs * val) + (num_b_regs * val) + num_c_regs;
+
+                // Check if this LMUL would exceed strict 32 VR limit
+                const maxAllowedVRs = 32;
+                if (total_vrs > maxAllowedVRs) {
+                    console.log(`LMUL=${val} rejected: total_vrs=${total_vrs} > ${maxAllowedVRs}`);
+                    return;
+                }
+/* 
+                // For LMUL > 1, check if VR ranges would overlap or exceed bounds
+                if (val > 1) {
+                    const a_vr_end = 16 + ((num_a_regs - 1) * val);
+                    const b_vr_start = 24; // B always starts at 24
+                    const b_vr_end = 24 + ((num_b_regs - 1) * val);
+
+                    console.log(`LMUL=${val}: A ends at ${a_vr_end}, B starts at ${b_vr_start}, overlap=${a_vr_end >= b_vr_start}`);
+
+                    // Check for overlap: A end should not reach B start
+                    if (a_vr_end >= b_vr_start) {
+                        console.log(`LMUL=${val} rejected: overlap detected`);
+                        return;
+                    }
+
+                    // Prohibit LMUL=8 only if it would cause VR range issues
+                    if (val >= 8) {
+                        const a_vr_end = 16 + ((num_a_regs - 1) * val);
+                        const b_vr_start = 24;
+                        if (a_vr_end >= b_vr_start) {
+                            console.log(`LMUL=${val} rejected: would cause overlap (A ends at ${a_vr_end}, B starts at ${b_vr_start})`);
+                            return;
+                        }
+                        console.log(`LMUL=${val} allowed despite >= 8 (no overlap)`);
+                    }
+                }
+ */
+                console.log(`LMUL=${val} accepted`);
+                const option = document.createElement('option');
+                option.value = val;
+                option.textContent = val >= 1 ? val : `1/${1/val}`;
+                lmul_select.appendChild(option);
+
+                if(val == currentLmul) {
+                    lmul_select.value = currentLmul;
+                    newSelectionMade = true;
+                }
+            });
+
+            if(!newSelectionMade && lmul_select.options.length > 0) {
+                lmul_select.value = lmul_select.options[lmul_select.options.length - 1].value;
+            }
+
+            console.log(`Final LMUL options: ${lmul_select.options.length}`);
+        }
+
+        function updateLambdaOptions() {
+            const L = parseInt(l_select.value) || 64;
+            const num_a_regs = parseInt(num_a_regs_select?.value) || 1;
+            const num_b_regs = parseInt(num_b_regs_select?.value) || 1;
+            const widening = parseInt(widening_select.value) || 1;
+            const lmul = parseFloat(lmul_select.value) || 1;
             const maxLambda = Math.sqrt(L);
             const possibleLambdas = [1, 2, 4, 8, 16, 32];
 
             const currentLambda = lambda_select.value;
             lambda_select.innerHTML = '';
 
+            console.log('=== UPDATING LAMBDA OPTIONS ===');
+            console.log('L:', L, 'maxLambda:', maxLambda);
+            console.log('A VRs:', num_a_regs, 'B VRs:', num_b_regs, 'widening:', widening, 'lmul:', lmul);
+            console.log('Current lambda value:', currentLambda);
+
             let newSelectionMade = false;
             possibleLambdas.forEach(val => {
-                if (val > maxLambda) return;
+                console.log('Checking lambda option:', val);
+
+                if (val > maxLambda) {
+                    console.log('  Rejected: > maxLambda (', val, '>', maxLambda, ')');
+                    return;
+                }
 
                 const mul = L / (val * val);
-                if (!Number.isInteger(mul)) return;
+                if (!Number.isInteger(mul)) {
+                    console.log('  Rejected: not integer mul (', mul, ')');
+                    return;
+                }
 
                 const num_c_regs = num_a_regs * num_b_regs * mul;
-                const lowest_a_reg = 27 - (num_a_regs - 1);
 
-                if (num_c_regs <= lowest_a_reg) {
-                    const option = document.createElement('option');
-                    option.value = val;
-                    option.textContent = val;
-                    lambda_select.appendChild(option);
-                    if(val == currentLambda) {
-                        lambda_select.value = currentLambda;
-                        newSelectionMade = true;
-                    }
+                // Calculate VR distribution with new logic (starting after C registers)
+                const lastCIndex = num_c_regs - 1;
+                const aStartIndex = getNextLMULBoundary(lastCIndex + 1, lmul);
+                const aEndIndex = aStartIndex + (num_a_regs * lmul) - 1;
+                const bStartIndex = getNextLMULBoundary(aEndIndex + 1, lmul);
+                const bEndIndex = bStartIndex + (num_b_regs * lmul) - 1;
+                const totalBaseVRs = Math.max(lastCIndex + 1, bEndIndex + 1);
+
+                console.log('  mul:', mul, 'num_c_regs:', num_c_regs, 'lastCIndex:', lastCIndex, 'bEndIndex:', bEndIndex, 'totalBaseVRs:', totalBaseVRs);
+
+                // Check LMUL constraint: total VRs shouldn't exceed 32 original VRs
+                // For lambda validation, use minimal A/B VR counts (1x1) to allow flexibility
+                const min_a_regs = 1;
+                const min_b_regs = 1;
+                const min_total_vrs = num_c_regs + min_a_regs + min_b_regs;
+                // Use strict 32 VR limit to prevent illegal configurations
+                const maxAllowedVRs = 32;
+                if (min_total_vrs > maxAllowedVRs) {
+                    console.log('  Rejected: even minimal config exceeds limit (', min_total_vrs, '>', maxAllowedVRs, ')');
+                    return;
+                }
+
+                // Allow some overlap between C and A registers for larger configurations
+                // The original check was too strict
+                const option = document.createElement('option');
+                option.value = val;
+                option.textContent = val;
+                lambda_select.appendChild(option);
+                console.log('  ✓ Added lambda option:', val, 'num_c_regs:', num_c_regs, 'lastCIndex:', lastCIndex, 'bEndIndex:', bEndIndex, 'totalBaseVRs:', totalBaseVRs);
+                if(val == currentLambda) {
+                    console.log('  ✓ Current lambda', val, 'is valid');
+                    lambda_select.value = currentLambda;
+                    newSelectionMade = true;
                 }
             });
-            if(!newSelectionMade && lambda_select.options.length > 0) {
-                lambda_select.value = lambda_select.options[0].value;
+            console.log('Lambda population complete. Options count:', lambda_select.options.length);
+            if (lambda_select.options.length > 0) {
+                const optionsText = Array.from(lambda_select.options).map(opt => opt.value).join(', ');
+                console.log('Lambda options:', optionsText);
+                console.log('Selected lambda:', lambda_select.value);
+
+                if(!newSelectionMade) {
+                    const newLambda = lambda_select.options[0].value;
+                    console.log('Current lambda', currentLambda, 'is invalid, setting to first valid option:', newLambda);
+                    lambda_select.value = newLambda;
+                } else {
+                    console.log('Kept current lambda value:', currentLambda);
+                }
+            } else {
+                console.log('WARNING: No lambda options were added!');
+                // If no lambda options are valid, try with smaller A/B VRs
+                console.log('Attempting to reduce A/B VRs to make lambda options available...');
+                // Reset to minimal values and try again
+                if (num_a_regs_select) num_a_regs_select.value = '1';
+                if (num_b_regs_select) num_b_regs_select.value = '1';
+                setTimeout(() => {
+                    updateLambdaOptions();
+                    updateVRConstraints();
+                }, 50);
             }
         }
 
         function setupEventListeners() {
             l_select.addEventListener('change', () => {
                 updateLambdaOptions();
+                updateLmulOptions();
+                updateVRConstraints();
                 generateDiagram();
             });
-            lambda_select.addEventListener('change', generateDiagram);
-            num_a_regs_input.addEventListener('input', () => {
-                updateLambdaOptions();
+            lambda_select.addEventListener('change', () => {
+                updateLmulOptions();
+                updateVRConstraints();
                 generateDiagram();
             });
-            num_b_regs_input.addEventListener('input', () => {
+            num_a_regs_select.addEventListener('change', () => {
                 updateLambdaOptions();
+                updateLmulOptions();
+                updateVRConstraints();
+                generateDiagram();
+            });
+            num_b_regs_select.addEventListener('change', () => {
+                updateLambdaOptions();
+                updateLmulOptions();
+                updateVRConstraints();
+                generateDiagram();
+            });
+            widening_select.addEventListener('change', () => {
+                updateLmulOptions();
+                updateVRConstraints();
+                generateDiagram();
+            });
+            lmul_select.addEventListener('change', () => {
+                updateVRConstraints();
                 generateDiagram();
             });
             window.addEventListener('resize', scaleDiagram);
         }
 
-        // Initial setup
-        populateLOptions();
-        l_select.value = 64;
-        num_a_regs_input.value = 2;
-        num_b_regs_input.value = 2;
-        updateLambdaOptions();
-        lambda_select.value = 4;
-        setupEventListeners();
-        generateDiagram();
+        // Initial setup - wrapped in DOM ready check
+        function initializeApp() {
+            console.log('Starting initial setup...');
+
+            // Ensure DOM elements exist before setting values
+            if (!l_select || !lambda_select || !widening_select || !lmul_select ||
+                !num_a_regs_select || !num_b_regs_select) {
+                console.log('DOM elements not ready yet, retrying...');
+                setTimeout(initializeApp, 100);
+                return;
+            }
+
+            populateLOptions();
+            l_select.value = 64;
+            widening_select.value = 1;
+            lmul_select.value = 1;
+            lambda_select.value = 4;
+
+            // Populate A and B VR options first
+            console.log('Populating A and B VR options...');
+            populateAVROptions();
+            populateBVROptions();
+
+            // Set default values after populating options
+            console.log('Setting default values...');
+            num_a_regs_select.value = 1;
+            num_b_regs_select.value = 1;
+            console.log('Default values set');
+
+            updateLambdaOptions();
+            updateLmulOptions();
+            setupEventListeners();
+
+            // Generate diagram after everything is ready
+            console.log('All setup complete, generating diagram...');
+
+            // Debug: Check current state of dropdowns
+            setTimeout(() => {
+                console.log('=== DROPDOWN STATE AFTER INIT ===');
+                console.log('Lambda options:', lambda_select?.options?.length || 0, 'selected:', lambda_select?.value);
+                if (lambda_select?.options?.length > 0) {
+                    const lambdaOptions = Array.from(lambda_select.options).map(opt => `${opt.value}(${opt.text})`).join(', ');
+                    console.log('Lambda option details:', lambdaOptions);
+                }
+                console.log('A VRs options:', num_a_regs_select?.options?.length || 0, 'selected:', num_a_regs_select?.value);
+                if (num_a_regs_select?.options?.length > 0) {
+                    const aVROptions = Array.from(num_a_regs_select.options).map(opt => `${opt.value}(${opt.text})`).join(', ');
+                    console.log('A VR option details:', aVROptions);
+                }
+                console.log('B VRs options:', num_b_regs_select?.options?.length || 0, 'selected:', num_b_regs_select?.value);
+                if (num_b_regs_select?.options?.length > 0) {
+                    const bVROptions = Array.from(num_b_regs_select.options).map(opt => `${opt.value}(${opt.text})`).join(', ');
+                    console.log('B VR option details:', bVROptions);
+                }
+                console.log('L options:', l_select?.options?.length || 0, 'selected:', l_select?.value);
+                console.log('Widening options:', widening_select?.options?.length || 0, 'selected:', widening_select?.value);
+                console.log('LMUL options:', lmul_select?.options?.length || 0, 'selected:', lmul_select?.value);
+
+                generateDiagram();
+            }, 100);
+        }
+
+        // Start initialization
+        initializeApp();
 
     </script>
 
